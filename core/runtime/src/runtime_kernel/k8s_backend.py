@@ -22,7 +22,7 @@ from . import pod_scheduling, workload_env
 from .backend import WorkloadHandle
 from .models import Resources
 from .mounts import k8s_volume_mounts
-from .profiles import MODEL_ROUTE_ENV, ROUTE_SUBSCRIPTION, ProfileResources, Runnable
+from .profiles import CLASS_LABEL, MODEL_ROUTE_ENV, ROUTE_SUBSCRIPTION, ProfileResources, Runnable
 from .workload_env import forwarded_env
 
 MANAGED_LABEL = "runtime.managed"
@@ -93,6 +93,8 @@ NODE_SELECTOR_ENV = "RUNTIME_K8S_NODE_SELECTOR"  # JSON object of node-label sel
 # the internal tier's secret is refused — those live with agent-api and the model proxy alone. A
 # refused entry fails the spawn loudly, never quietly mounting less.
 SECRET_MOUNTS_ENV = "RUNTIME_K8S_SECRET_MOUNTS"  # JSON array of {secret, file, mountPath}
+SHM_ENV = "DOCKER_SHM_SIZE"                      # /dev/shm size of a bot Pod, same knob as the docker backend
+SHM_DEFAULT = "2g"
 CRED_VOLUME_PREFIX = "cred-"
 def refused_secret_mount(entry: object) -> Optional[str]:
     """Why a ``RUNTIME_K8S_SECRET_MOUNTS`` entry may not be mounted, or None when it may."""
@@ -289,8 +291,19 @@ def _runtime_scheduling_env() -> dict[str, str]:
     Deployment). Overlaid onto the per-workload spawn env for ``pod_overrides`` — spec.env cannot
     carry these: it is built per-workload by different producers (meeting-api for a bot, agent-api for
     an agent worker), whereas the scheduling constraints are a property of the runtime/backend."""
-    return {k: os.environ[k] for k in (TOLERATIONS_ENV, NODE_SELECTOR_ENV, SECRET_MOUNTS_ENV, EXTRA_CA_ENV)
+    return {k: os.environ[k] for k in (TOLERATIONS_ENV, NODE_SELECTOR_ENV, SECRET_MOUNTS_ENV, EXTRA_CA_ENV, SHM_ENV)
             if os.environ.get(k)}
+
+
+def bot_shm_limit(env: dict[str, str]) -> str:
+    """Size limit, in bytes, of a bot Pod's memory-backed /dev/shm (``DOCKER_SHM_SIZE``, default
+    2g, suffix k/m/g). The volume counts toward the container's memory limit."""
+    raw = env.get(SHM_ENV, SHM_DEFAULT).strip().lower()
+    mult = {"k": 1024, "m": 1024**2, "g": 1024**3}.get(raw[-1:])
+    try:
+        return str(int(raw[:-1]) * mult if mult else int(raw))
+    except ValueError:
+        raise ValueError(f"{SHM_ENV} must be a number with an optional k, m or g suffix, got {raw!r}") from None
 
 
 def _kubectl(*args: str, check: bool = True, stdin: Optional[str] = None) -> subprocess.CompletedProcess:
@@ -519,6 +532,10 @@ def build_pod(
         for key, value in overlay_container.items():
             if key != "name":
                 container[key] = value
+    if runnable.labels.get(CLASS_LABEL) == "bot":
+        pod["spec"].setdefault("volumes", []).append(
+            {"name": "dshm", "emptyDir": {"medium": "Memory", "sizeLimit": bot_shm_limit(overlay_source)}})
+        container.setdefault("volumeMounts", []).append({"name": "dshm", "mountPath": "/dev/shm"})
     # The profile's own placement (operator configuration, validated at boot): its node selector
     # and tolerations, when set, replace the runtime-wide ones above; its priority class and pull
     # secrets have no runtime-wide counterpart. Nothing here comes from the workload's env.
