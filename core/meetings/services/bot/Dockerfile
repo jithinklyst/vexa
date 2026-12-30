@@ -141,6 +141,20 @@ RUN export DEBIAN_FRONTEND=noninteractive \
     && rm -rf /var/lib/apt/lists/* \
     && certutil -H >/dev/null 2>&1; command -v certutil
 
+# Google Chrome, pinned. The bot launches it (VEXA_BROWSER_CHANNEL=chrome) instead of Playwright's
+# bundled Chromium: on Teams the bundled build's media handoff after the host admits the bot fails or
+# stalls (ICE disconnects, MediaDroppedError "Sorry, we couldn't connect you"), while Chrome connects first time.
+# Chrome's own apt repo only serves the newest build, so the exact .deb is fetched; bump CHROME_VERSION on purpose.
+# The playwright-extra stealth plugin and every launch flag are unchanged.
+ARG CHROME_VERSION=159.0.8154.112-1
+RUN export DEBIAN_FRONTEND=noninteractive \
+    && curl -fsSL -o /tmp/chrome.deb "https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_${CHROME_VERSION}_amd64.deb" \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends /tmp/chrome.deb \
+    && rm -rf /tmp/chrome.deb /var/lib/apt/lists/* \
+    && /opt/google/chrome/chrome --version
+ENV VEXA_BROWSER_CHANNEL=chrome
+
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     DISPLAY=:99 \
     NODE_ENV=production
