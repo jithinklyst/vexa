@@ -49,6 +49,7 @@ export async function launchPersistentBrowser(
   const { result: context, sandboxed } = await launchWithSandbox(opts.args, (sandbox) =>
     chromium.launchPersistentContext(dataDir, {
       headless: opts.headless ?? false,
+      channel: process.env.VEXA_BROWSER_CHANNEL || undefined,
       chromiumSandbox: sandbox,
       ignoreDefaultArgs: ['--enable-automation'],
       args: [...(sandbox || callerOff ? [] : NO_SANDBOX_ARGS), ...opts.args],
